@@ -1138,6 +1138,11 @@
           <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>
           New Project Agreement
         </button>
+        <div id="user-session-pill" style="display: none; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); font-size: 12px; color: var(--ink-secondary);">
+          <span id="session-user-name" style="font-weight: 700; color: var(--ink);"></span>
+          <span id="session-countdown" class="tabular" title="Remaining login session time" style="font-weight: 700; color: var(--brand-dark); background: var(--brand-light); padding: 2px 6px; border-radius: 999px;">20:00</span>
+          <a href="/logout" class="btn btn-secondary btn-sm" style="padding: 3px 8px; font-size: 11px; text-decoration: none; color: var(--danger); border-color: #fecaca; background: var(--danger-light);">Logout</a>
+        </div>
       </div>
     </header>
 
@@ -1855,11 +1860,68 @@
       _syncTimers[key] = setTimeout(fn, delayMs);
     }
 
+    let _sessionExpiresAtMs = null;
+    let _sessionTimerId = null;
+
+    function handleAuthResponse(res) {
+      if (res && res.status === 401) {
+        window.location.href = '/login?expired=1';
+        return false;
+      }
+      return true;
+    }
+
+    function startSessionCountdown(user, remainingSeconds) {
+      const pill = document.getElementById('user-session-pill');
+      const nameEl = document.getElementById('session-user-name');
+      const timerEl = document.getElementById('session-countdown');
+      if (!pill || !nameEl || !timerEl || typeof remainingSeconds !== 'number') return;
+
+      nameEl.textContent = (user && (user.name || user.email)) ? (user.name || user.email) : 'Signed in';
+      pill.style.display = 'inline-flex';
+      _sessionExpiresAtMs = Date.now() + remainingSeconds * 1000;
+
+      const updateCountdown = () => {
+        if (!_sessionExpiresAtMs) return;
+        const leftSec = Math.max(0, Math.ceil((_sessionExpiresAtMs - Date.now()) / 1000));
+        const mins = String(Math.floor(leftSec / 60)).padStart(2, '0');
+        const secs = String(leftSec % 60).padStart(2, '0');
+        timerEl.textContent = `${mins}:${secs}`;
+        if (leftSec <= 0) {
+          clearInterval(_sessionTimerId);
+          window.location.href = '/login?expired=1';
+        }
+      };
+
+      clearInterval(_sessionTimerId);
+      updateCountdown();
+      _sessionTimerId = setInterval(updateCountdown, 1000);
+    }
+
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch('/api/session');
+        if (!handleAuthResponse(res)) return;
+        if (res.ok) {
+          const info = await res.json();
+          startSessionCountdown(info.user, info.remainingSeconds);
+        }
+      } catch (e) {
+        // Ignore offline errors
+      }
+    });
+
     async function syncPortfolioFromServer() {
       try {
         const res = await fetch('/api/portfolio');
+        if (!handleAuthResponse(res)) return;
         if (!res.ok) throw new Error('Network response error');
         const data = await res.json();
+
+        if (data.user && typeof data.remainingSeconds === 'number') {
+          startSessionCountdown(data.user, data.remainingSeconds);
+        }
 
         if (Array.isArray(data.projects)) projects = data.projects;
         if (data.globalRates && typeof data.globalRates === 'object') globalRates = data.globalRates;
@@ -1877,11 +1939,12 @@
 
     async function apiSaveAgreement(projectObj) {
       try {
-        await fetch('/api/agreements', {
+        const res = await fetch('/api/agreements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(projectObj)
         });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to sync agreement to backend:', err);
       }
@@ -1889,7 +1952,8 @@
 
     async function apiDeleteAgreement(paId) {
       try {
-        await fetch(`/api/agreements/${encodeURIComponent(paId)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/agreements/${encodeURIComponent(paId)}`, { method: 'DELETE' });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to delete agreement from backend:', err);
       }
@@ -1897,11 +1961,12 @@
 
     async function apiSaveRate(year, rate) {
       try {
-        await fetch('/api/rates', {
+        const res = await fetch('/api/rates', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ year: String(year), rate: Number(rate) })
         });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to sync rate to backend:', err);
       }
@@ -1909,7 +1974,8 @@
 
     async function apiDeleteRate(year) {
       try {
-        await fetch(`/api/rates/${encodeURIComponent(year)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/rates/${encodeURIComponent(year)}`, { method: 'DELETE' });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to delete rate from backend:', err);
       }
@@ -1917,7 +1983,7 @@
 
     async function apiSaveHeadcount(year, monthlyHeadcount) {
       try {
-        await fetch('/api/headcounts', {
+        const res = await fetch('/api/headcounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1925,6 +1991,7 @@
             monthly_headcount: Array.isArray(monthlyHeadcount) ? monthlyHeadcount : Array(12).fill(0.0)
           })
         });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to sync headcount to backend:', err);
       }
@@ -1932,7 +1999,8 @@
 
     async function apiDeleteHeadcount(year) {
       try {
-        await fetch(`/api/headcounts/${encodeURIComponent(year)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/headcounts/${encodeURIComponent(year)}`, { method: 'DELETE' });
+        handleAuthResponse(res);
       } catch (err) {
         console.error('Failed to delete headcount from backend:', err);
       }
